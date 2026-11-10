@@ -38,6 +38,18 @@ No se compra dominio, disco ni plan de pago. El subdominio onrender.com incluye 
   errores de limpieza; los cupos de proveedor siguen siendo el límite real. La cuota de app no cuenta objetos
   externos que se agreguen manualmente al bucket.
 
+## Si Render no arranca y aparece «El almacenamiento remoto no está disponible»
+
+Primero revisar el estado del proyecto existente en Supabase. Un proyecto Free pausado puede dejar
+al servidor en un ciclo de arranque fallido al comprobar el bucket privado. Reanudar ese mismo proyecto
+con **Resume project** y esperar hasta que esté activo y saludable; reanudar no implica reemplazarlo
+con una copia vieja ni crear una base vacía. Luego reiniciar el servicio existente en Render si sigue
+fallando. Mantener credenciales, bucket privado, esquema y plan actuales.
+
+Verificar `/api/health`, acceso autenticado a la biblioteca y lectura de un archivo privado;
+sin sesión, la biblioteca debe seguir respondiendo 401. No borrar ni recrear tablas/buckets para
+resolver una pausa. [Documentación de pausas y reanudación](https://supabase.com/docs/guides/platform/free-project-pausing).
+
 ## Respaldo remoto
 `npm run backup` protege sólo SQLite local y no es un respaldo de Supabase.
 Para remoto, detener escrituras, exportar el esquema rincon con pg_dump por conexión TLS y descargar
