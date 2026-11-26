@@ -56,7 +56,10 @@ test("wishlist separates both owners and keeps bought gifts visible after reload
   async function add(owner: string, name: string, buffer: Buffer) {
     await page.getByRole("button", { name: "Agregar deseo" }).click();
     const dialog = page.getByRole("dialog", { name: "Nuevo deseo de " + owner });
-    await dialog.getByLabel("Foto", { exact: true }).setInputFiles({ name: "demo.png", mimeType: "image/png", buffer });
+    const chooser = page.waitForEvent("filechooser");
+    await dialog.getByLabel("Subir imagen", { exact: true }).click();
+    await (await chooser).setFiles({ name: "demo.png", mimeType: "image/png", buffer });
+    await expect(dialog.getByText("demo.png", { exact: true })).toBeVisible();
     await expect(dialog.getByAltText("Vista previa de la foto")).toBeVisible();
     await dialog.getByLabel("Nombre", { exact: true }).fill(name);
     await dialog.getByLabel("Enlace").fill("https://example.com/regalo");

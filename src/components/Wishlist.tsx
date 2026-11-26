@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowUpRight, Check, Gift, Heart, Plus } from "lucide-react";
+import { ArrowUpRight, Check, Gift, Heart, ImagePlus, Plus } from "lucide-react";
 import type { Wish, WishOwner } from "../../shared/types";
 import { api, bytes, upload, wishPhotoUrl } from "../lib";
 import { prepareImage } from "../prepare-image";
@@ -154,13 +154,21 @@ function WishDialog({ owner, maxFile, onClose, onSaved }: {
   return (
     <Dialog title={"Nuevo deseo de " + owners[owner]} onClose={onClose} busy={busy}>
       <form onSubmit={save} className="wish-form">
-        <label>Foto
-          <input type="file" required disabled={busy}
-            accept="image/jpeg,image/png,image/webp,image/gif,image/avif,.heic,.heif"
-            onChange={(event) => {
-              setFile(event.currentTarget.files?.[0] ?? null);
-              uploadId.current = crypto.randomUUID();
-            }} />
+        <label className="wish-image-label">Foto
+          <span className="wish-image-picker">
+            <input type="file" aria-label="Subir imagen" required disabled={busy}
+              accept="image/jpeg,image/png,image/webp,image/gif,image/avif,.heic,.heif"
+              onChange={(event) => {
+                setFile(event.currentTarget.files?.[0] ?? null);
+                uploadId.current = crypto.randomUUID();
+              }} />
+            <span className="wish-image-action" aria-hidden="true">
+              <ImagePlus size={18} /> Subir imagen
+            </span>
+            <span className="wish-image-filename" title={file?.name} aria-hidden="true">
+              {file?.name ?? "Ninguna imagen seleccionada"}
+            </span>
+          </span>
         </label>
         {preview && <img className="wish-preview" src={preview} alt="Vista previa de la foto" />}
         <label>Nombre<input name="title" required maxLength={150} disabled={busy} /></label>

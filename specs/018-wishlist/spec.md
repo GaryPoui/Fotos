@@ -8,3 +8,4 @@ US02. El botón con tick marca un deseo como comprado. La tarjeta queda gris y m
 - FR03. Mantener fotos y datos privados. Las fotos consumen la cuota existente y se incluyen en el respaldo.
 - FR04. Reutilizar el diseño celeste y rosado, con controles de al menos 44 px y sin desborde a 360 px.
 - FR05. Preservar el contenido anterior. No modificar el esquema ni el plan de alojamiento.
+- FR06. El selector de foto muestra «Subir imagen» y el nombre del archivo elegido. Mantiene el selector nativo al activarlo con puntero o teclado.

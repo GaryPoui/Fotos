@@ -871,6 +871,53 @@ main {
 .wish-check[aria-pressed="true"] { color: white; background: #414956; border-color: #414956; }
 .wish-form { min-width: 0; }
 .wish-form input, .wish-form textarea { width: 100%; min-width: 0; }
+.wish-image-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f7fbfe;
+  cursor: pointer;
+}
+.wish-image-picker input[type="file"] {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.wish-image-picker:has(input:focus-visible) {
+  outline: 3px solid #6197bb;
+  outline-offset: 3px;
+}
+.wish-image-picker:has(input:disabled) { cursor: wait; opacity: .6; }
+.wish-image-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--pink);
+  color: var(--rose);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.wish-image-picker:hover:not(:has(input:disabled)) .wish-image-action { background: var(--pink-strong); }
+.wish-image-filename {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
 .wish-preview { display: block; width: 100%; height: 130px; object-fit: contain; border-radius: 12px; background: var(--sky); }
 .toast {
   position: fixed;
