@@ -246,7 +246,15 @@ export async function createApp(options: AppOptions) {
     (await authenticated(req))
       ? next()
       : next(new ApiError(401, "Ingresá para abrir nuestro rincón."));
-  app.get("/api/health", async (_req, res) => res.json({ status: "ok" }));
+  app.get("/api/health", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      await db.prepare("SELECT 1 AS ready").get();
+      res.json({ status: "ok" });
+    } catch {
+      res.status(503).json({ status: "unavailable" });
+    }
+  });
   app.get("/api/session", async (req, res) =>
     res.json({ authenticated: Boolean(await authenticated(req)) }),
   );

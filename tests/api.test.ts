@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,6 +34,23 @@ async function login() {
 }
 
 describe("Private space", () => {
+  it("checks database readiness without a session or personal data and recovers after failure",async()=>{
+    const before=await runtime.db.prepare("SELECT * FROM meta").all();
+    const prepare=runtime.db.prepare.bind(runtime.db);
+    const spy=vi.spyOn(runtime.db,"prepare");
+    spy.mockImplementation(sql=>{
+      if(sql==="SELECT 1 AS ready")throw new Error("private database detail");
+      return prepare(sql);
+    });
+    try{
+      const failure=await agent.get("/api/health").expect(503);
+      expect(failure.body).toEqual({status:"unavailable"});
+      expect(failure.headers["cache-control"]).toBe("no-store");
+    }finally{spy.mockRestore();}
+    await agent.get("/api/health").expect(200).expect({status:"ok"});
+    expect(await runtime.db.prepare("SELECT * FROM meta").all()).toEqual(before);
+    await agent.get("/api/library").expect(401);
+  });
   it("validates optional place stars and photo references while preserving older fields and originals",async()=>{
     await agent.post("/api/places").set(mutation).send({}).expect(401);
     await login();

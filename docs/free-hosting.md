@@ -50,6 +50,21 @@ Verificar `/api/health`, acceso autenticado a la biblioteca y lectura de un arch
 sin sesión, la biblioteca debe seguir respondiendo 401. No borrar ni recrear tablas/buckets para
 resolver una pausa. [Documentación de pausas y reanudación](https://supabase.com/docs/guides/platform/free-project-pausing).
 
+## Comprobación periódica gratuita
+
+El flujo **Site availability** en GitHub Actions comprueba `/api/health` cada seis horas
+(00:23, 06:23, 12:23 y 18:23 UTC; 21:23 del día anterior, 03:23, 09:23 y 15:23 en Argentina).
+El endpoint ejecuta una consulta constante de sólo lectura; no lista ni modifica recuerdos.
+Esto genera actividad ordinaria de comprobación y reduce el riesgo de pausa por baja actividad.
+Los reintentos permiten el arranque en frío de Render. No requiere secretos ni servicios pagos.
+
+No garantiza que el proveedor nunca pause el proyecto y no reanuda un proyecto ya pausado.
+GitHub puede retrasar ejecuciones y desactivar los flujos programados de repositorios públicos
+tras 60 días sin actividad. Revisar Actions → Site availability y habilitarlo si se desactiva;
+Run workflow permite comprobarlo manualmente. Para quitarlo, deshabilitar ese flujo.
+Fuentes: [Supabase](https://supabase.com/docs/guides/platform/free-project-pausing) y
+[GitHub schedule](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+
 ## Respaldo remoto
 `npm run backup` protege sólo SQLite local y no es un respaldo de Supabase.
 Para remoto, detener escrituras, exportar el esquema rincon con pg_dump por conexión TLS y descargar
