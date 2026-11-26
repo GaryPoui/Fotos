@@ -31,11 +31,17 @@ export async function backupData(dataDir: string, backupRoot: string) {
     const rows = db
       .prepare("SELECT id,filename,kind FROM media")
       .all() as unknown as { id: string; filename: string; kind: string }[];
+    const wishes = db.prepare("SELECT value FROM meta WHERE key LIKE 'wish:%'").all()
+      .map(({ value }) => {
+        const { id, filename } = JSON.parse(String(value)) as { id: string; filename: string };
+        return { id, filename, kind: "photo" };
+      });
     db.prepare("VACUUM INTO ?").run(join(output, "rincon.sqlite"));
-    for (const row of rows) {
+    for (const row of [...rows, ...wishes]) {
       if (
         basename(row.filename) !== row.filename ||
-        !/^[a-f0-9-]+\.[a-z0-9]+$/.test(row.filename)
+        !/^[a-f0-9-]+\.[a-z0-9]+$/.test(row.filename) ||
+        !/^[a-f0-9-]+$/.test(row.id)
       )
         throw new Error("Nombre de archivo inválido en la base.");
       await copyFile(
@@ -61,6 +67,7 @@ export async function backupData(dataDir: string, backupRoot: string) {
           version: 1,
           createdAt: new Date().toISOString(),
           mediaCount: rows.length,
+          wishlistCount: wishes.length,
           sessionsIncluded: false,
         },
         null,
