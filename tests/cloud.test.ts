@@ -140,6 +140,47 @@ function upload(cookie: string) {
 }
 
 describe("Free hosting persistence", () => {
+  it("keeps wishlist photos private, charges storage, retries safely and persists purchases", async () => {
+    const cookie = await login();
+    const wishId = randomUUID();
+    const photoUrl = `/api/wishlist/${wishId}/photo`;
+    const add = (link: string) => request(runtime.app).post("/api/wishlist")
+      .set(headers).set("Cookie", cookie).set("X-Upload-Id", wishId)
+      .field("owner", "tomy").field("title", "Un regalo")
+      .field("description", "Descripción breve").field("link", link)
+      .attach("file", png, "producto.png");
+
+    await add("javascript:alert(1)").expect(400);
+    expect(files.size).toBe(0);
+    failPartAfter = 1;
+    await add("https://example.com/").expect(500);
+    expect(files.size).toBe(0);
+    failPartAfter = Infinity;
+
+    const created = (await add("https://example.com/regalo").expect(201)).body;
+    expect(created).toMatchObject({ id: wishId, owner: "tomy", purchased: false, size: png.length });
+    expect(created.filename).toBeUndefined();
+    expect((await add("https://example.com/regalo").expect(200)).body).toEqual(created);
+    await upload(cookie).set("X-Upload-Id", wishId).expect(409);
+    await request(runtime.app).get(photoUrl).expect(401);
+    await request(runtime.app).get(`/api/files/${wishId}`).set("Cookie", cookie).expect(404);
+    await request(runtime.app).get(photoUrl).set("Cookie", cookie).expect(200)
+      .expect((res) => expect(res.body).toEqual(png));
+    await request(runtime.app).get(`${photoUrl}?thumb=1`).set("Cookie", cookie).expect(200)
+      .expect("Content-Type", /image\/webp/);
+    const purchase = () => request(runtime.app).patch(`/api/wishlist/${wishId}`).set(headers);
+    await purchase().send({ purchased: true }).expect(401);
+    await purchase().set("Cookie", cookie).send({ purchased: true }).expect(200);
+    await runtime.close();
+    runtime = await start();
+    const library = (await request(runtime.app).get("/api/library").set("Cookie", cookie).expect(200)).body;
+    expect(library.wishlist).toEqual([{ ...created, purchased: true }]);
+    expect(library.media).toEqual([]);
+    expect(library.storage.used).toBe(png.length + files.get(wishId + ".thumb.webp")!.length);
+    await purchase().set("Cookie", cookie).send({ purchased: false }).expect(200)
+      .expect((res) => expect(res.body.purchased).toBe(false));
+    expect(files.get(wishId + ".png")).toEqual(png);
+  });
   it("persists camera clocks separately, keeps manual dates and historical rows, and preserves confirmed originals after a lost commit response", async()=>{
     const cookie=await login();const old=(await upload(cookie).field("title","Previous photo").field("date","2012-02-14").expect(201)).body;
     await pg.query("INSERT INTO rincon.meta (key,value) VALUES ($1,$2)",["capture:"+old.id,JSON.stringify({capturedAt:"2020-01-01T23:00:00"})]);

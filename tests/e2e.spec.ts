@@ -43,6 +43,51 @@ async function uploadPhoto(page: Page, title: string) {
   await page.getByRole("button", { name: "Guardar en nuestro rincón" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
+test("wishlist separates both owners and keeps bought gifts visible after reload", async ({ page }, info) => {
+  await login(page);
+  if (info.project.name === "mobile") await page.setViewportSize({ width: 360, height: 900 });
+  const openWishlist = () => page.getByRole("button", { name: "Wishlist", exact: true }).click();
+  const ailu = page.getByRole("button", { name: "Ailu", exact: true });
+  const tomy = page.getByRole("button", { name: "Tomy", exact: true });
+  await openWishlist();
+  const title = "Auriculares de ejemplo " + info.project.name;
+  const otherTitle = "Libro de ejemplo " + info.project.name;
+  const demo = await sharp(Buffer.from('<svg width="640" height="480" xmlns="http://www.w3.org/2000/svg"><rect width="640" height="480" fill="#dceef9"/><circle cx="320" cy="240" r="170" fill="#f8e3eb"/><path d="M204 268v-46a116 116 0 0 1 232 0v46" fill="none" stroke="#345c78" stroke-width="25"/><rect x="179" y="239" width="65" height="100" rx="24" fill="#924869"/><rect x="396" y="239" width="65" height="100" rx="24" fill="#924869"/></svg>')).png().toBuffer();
+  async function add(owner: string, name: string, buffer: Buffer) {
+    await page.getByRole("button", { name: "Agregar deseo" }).click();
+    const dialog = page.getByRole("dialog", { name: "Nuevo deseo de " + owner });
+    await dialog.getByLabel("Foto", { exact: true }).setInputFiles({ name: "demo.png", mimeType: "image/png", buffer });
+    await expect(dialog.getByAltText("Vista previa de la foto")).toBeVisible();
+    await dialog.getByLabel("Nombre", { exact: true }).fill(name);
+    await dialog.getByLabel("Enlace").fill("https://example.com/regalo");
+    await dialog.getByLabel("Descripción").fill("Un regalo para guardar como idea.");
+    await dialog.getByRole("button", { name: "Guardar deseo" }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  await add("Ailu", title, demo);
+  await tomy.click();
+  await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+  await add("Tomy", otherTitle, png);
+  await expect(page.getByText(otherTitle, { exact: true })).toBeVisible();
+  await ailu.click();
+  await expect(page.getByText(otherTitle, { exact: true })).toHaveCount(0);
+  const card = page.getByRole("article").filter({ hasText: title });
+  const tick = card.getByRole("button", { name: "Comprado: " + title });
+  await expect(card.getByRole("link", { name: "Ver enlace" })).toHaveAttribute("href", "https://example.com/regalo");
+  await tick.click();
+  await expect(tick).toHaveAttribute("aria-pressed", "true");
+  await expect(card).toHaveClass(/is-purchased/);
+  await page.reload();
+  await openWishlist();
+  await expect(card.getByText("Comprado", { exact: true })).toBeVisible();
+  await expect.poll(() => card.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await assertFits(page);
+  await page.screenshot({ path: "test-results/wishlist-" + info.project.name + ".png" });
+  await tick.click();
+  await expect(tick).toHaveAttribute("aria-pressed", "false");
+  await expect(card).not.toHaveClass(/is-purchased/);
+});
+
 test("manual days use automatic camera seconds consistently across views and recovered converted drafts",async({page},info)=>{
   await login(page);await page.emulateMedia({reducedMotion:"reduce"});
   if(info.project.name==="mobile")await page.setViewportSize({width:360,height:900});

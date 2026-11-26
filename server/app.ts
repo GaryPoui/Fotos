@@ -29,7 +29,7 @@ import { videoUploads } from "./video-uploads.js";
 import { photoClocks, readPhotoClock } from "./photo-clock.js";
 import { compareMedia, validCapturedAt } from "../shared/photo-clock.js";
 import { inspectFile, thumbnail } from "./files.js";
-import type { Media, Note, Settings, AlbumCustomization, Place, PlaceCandidate } from "../shared/types.js";
+import type { Media, Note, Settings, AlbumCustomization, Place, PlaceCandidate, Wish } from "../shared/types.js";
 import { albumKey, albumTitle, albumNameKey } from "../shared/albums.js";
 import { placeInput, savedPlace, createPlaceResolver, PlaceLookupError, parseMapsUrl } from "./places.js";
 
@@ -94,6 +94,21 @@ type MediaRow = Omit<Media, "tags" | "favorite"> & {
   storedBytes: number;
 };
 type NoteRow = Omit<Note, "favorite"> & { favorite: number };
+const wishInput = z.object({
+  owner: z.enum(["ailu", "tomy"]),
+  title: z.string().trim().min(1).max(150),
+  link: z.string().trim().max(2048).refine((value) => {
+    if (!value) return true;
+    if (!/^https?:\/\//i.test(value)) return false;
+    const url = URL.parse(value);
+    return !!url?.hostname && !url.username && !url.password;
+  }),
+  description: z.string().trim().max(500),
+}).strict();
+type WishRow = Wish & { filename: string; storedBytes: number };
+function publicWish({ filename: _filename, storedBytes: _storedBytes, ...wish }: WishRow): Wish {
+  return wish;
+}
 function publicMedia(row: MediaRow): Media {
   const { filename: _private, storedBytes: _storedBytes, ...rest } = row;
   return {
@@ -179,7 +194,20 @@ export async function createApp(options: AppOptions) {
   const journals = options.objectStorage ? videoUploads(db, options.objectStorage) : undefined;
   const clocks = photoClocks(db);
   await journals?.recover();
-  const used = async (exclude?: string) =>
+  const wishRows = async (): Promise<WishRow[]> => {
+    const rows = await db.prepare("SELECT value FROM meta WHERE key LIKE 'wish:%'").all() as { value: string }[];
+    return rows.map(({ value }) => JSON.parse(value) as WishRow);
+  };
+  const getWish = async (id: string): Promise<WishRow | undefined> => {
+    const row = await db.prepare("SELECT value FROM meta WHERE key=?").get("wish:" + id) as { value: string } | undefined;
+    return row ? JSON.parse(row.value) as WishRow : undefined;
+  };
+  const findWish = async (id: string) => {
+    const wish = await getWish(id);
+    if (!wish) throw new ApiError(404, "No encontramos este deseo.");
+    return wish;
+  };
+  const used = async (exclude?: string, wishes?: WishRow[]) =>
     Number(
       (
         (await db
@@ -192,7 +220,8 @@ export async function createApp(options: AppOptions) {
           bytes: number;
         }
       ).bytes,
-    ) + (await journals?.reserved(exclude) ?? 0);
+    ) + (await journals?.reserved(exclude) ?? 0) +
+    (wishes ?? await wishRows()).reduce((sum, wish) => sum + wish.storedBytes, 0);
   const app = express();
   app.disable("x-powered-by");
   if (options.trustProxy) app.set("trust proxy", options.trustProxy);
@@ -413,15 +442,24 @@ export async function createApp(options: AppOptions) {
     res.status(204).end();
   });
   app.get("/api/library", async (_req, res) => {
-    const occupied = await used();
+    const wishes = await wishRows();
+    const occupied = await used(undefined, wishes);
     res.json({
       media: await mediaRows(),
       notes: await noteRows(),
       settings: await getSettings(),
       albums: await getAlbums(),
       places: await getPlaces(),
+      wishlist: wishes.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).map(publicWish),
       storage: { used: occupied, limit: maxStorage, maxFile, maxVideoFile, available: Math.max(0, maxStorage - occupied), reserved: await journals?.reserved() ?? 0 },
     });
+  });
+  app.patch("/api/wishlist/:id", async (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    const { purchased } = z.object({ purchased: z.boolean() }).strict().parse(req.body);
+    const wish = { ...await findWish(id), purchased };
+    await db.prepare("UPDATE meta SET value=? WHERE key=?").run(JSON.stringify(wish), "wish:" + id);
+    res.json(publicWish(wish));
   });
   app.patch("/api/albums", async (req, res) => {
     const input = albumInput.parse(req.body);
@@ -450,10 +488,10 @@ export async function createApp(options: AppOptions) {
     res.json(settings);
   });
   app.get("/api/media", async (_req, res) => res.json(await mediaRows()));
-  const upload = multer({
+  const upload = (fileSize: number) => multer({
     dest: tmpDir,
     limits: {
-      fileSize: Math.max(maxFile, maxVideoFile),
+      fileSize,
       files: 1,
       fields: 8,
       parts: 9,
@@ -461,7 +499,7 @@ export async function createApp(options: AppOptions) {
     },
   }).single("file");
   let uploadTail = Promise.resolve();
-  app.post("/api/media", upload, async (req, res) => {
+  const uploadAsset = (forWish: boolean) => async (req: Request, res: Response) => {
     if (!req.file) throw new ApiError(400, "Elegí un archivo.");
     const tempPath = req.file.path;
     let target = "",
@@ -490,19 +528,26 @@ export async function createApp(options: AppOptions) {
       const existing = await db
         .prepare("SELECT * FROM media WHERE id=?")
         .get(uploadId);
+      const existingWish = await getWish(uploadId);
+      if ((forWish && existing) || (!forWish && existingWish))
+        throw new ApiError(409, "Este identificador corresponde a otra subida.");
+      if (existingWish) {
+        res.status(200).json(publicWish(existingWish));
+        return;
+      }
       if (existing) {
         res.status(200).json(await clocks.enrich(publicMedia(existing as unknown as MediaRow)));
         return;
       }
-      const input = mediaInput.parse({
-        title:
-          req.body.title ||
-          req.file.originalname.replace(/\.[^.]+$/, "").slice(0, 150),
-        date: req.body.date || today(),
-        album: albumKey(z.string().max(80).parse(req.body.album || ""), await getAlbums()),
-        tags: req.body.tags ? JSON.parse(req.body.tags) : [],
-        artist: req.body.artist || "",
-      });
+      const details = forWish
+        ? { wish: wishInput.parse(req.body) }
+        : { media: mediaInput.parse({
+            title: req.body.title || req.file.originalname.replace(/\.[^.]+$/, "").slice(0, 150),
+            date: req.body.date || today(),
+            album: albumKey(z.string().max(80).parse(req.body.album || ""), await getAlbums()),
+            tags: req.body.tags ? JSON.parse(req.body.tags) : [],
+            artist: req.body.artist || "",
+          }) };
       let detected;
       try {
         detected = await inspectFile(tempPath, req.file.originalname);
@@ -512,9 +557,11 @@ export async function createApp(options: AppOptions) {
           "No pudimos leer ese formato. Usá una foto, video o audio compatible.",
         );
       }
+      if (forWish && detected.kind !== "photo")
+        throw new ApiError(400, "Elegí una foto para tu Wishlist.");
       if (req.file.size > (detected.kind === "video" ? maxVideoFile : maxFile))
         throw new ApiError(413, detected.kind === "video" ? "Este video supera el límite permitido." : "Las fotos y canciones tienen un límite de " + (maxFile / 1024 / 1024).toFixed(1) + " MB.");
-      const capturedAt = detected.kind === "photo"
+      const capturedAt = !forWish && detected.kind === "photo"
         ? await readPhotoClock(tempPath) ?? (validCapturedAt(req.body.capturedAt) ? req.body.capturedAt : null)
         : null;
       if ((await used(uploadId)) + req.file.size > maxStorage)
@@ -544,7 +591,7 @@ export async function createApp(options: AppOptions) {
         }
       }
       const storedBytes =
-        req.file.size + (remote && thumb ? statSync(thumb).size : 0);
+        req.file.size + ((remote || forWish) && thumb ? statSync(thumb).size : 0);
       if ((await used(reservedId)) + storedBytes > maxStorage)
         throw new ApiError(413, "El espacio está lleno.");
       if (options.objectStorage) {
@@ -567,6 +614,19 @@ export async function createApp(options: AppOptions) {
         await clocks.save(id, capturedAt);
       }
       insertAttempted = true;
+      if (details.wish) {
+        const wish: WishRow = {
+          ...details.wish, id, filename, mime: detected.mime, size: req.file.size,
+          storedBytes, purchased: false, createdAt: new Date().toISOString(),
+        };
+        await db.prepare("INSERT INTO meta (key,value) VALUES (?,?)").run("wish:" + id, JSON.stringify(wish));
+        committed = true;
+        target = "";
+        if (!remote) thumb = "";
+        res.status(201).json(publicWish(wish));
+        return;
+      }
+      const input = details.media;
       await db
         .prepare(
           "INSERT INTO media (id,kind,filename,mime,size,title,date,album,tags,artist,createdAt,storedBytes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -604,7 +664,9 @@ export async function createApp(options: AppOptions) {
           // A lost database response can still mean the original was committed.
           // Keep its objects until the confirmation can be checked safely.
           try {
-            const confirmed = await db.prepare("SELECT filename FROM media WHERE id=?").get(pendingId) as { filename: string } | undefined;
+            const confirmed = forWish
+              ? await getWish(pendingId)
+              : await db.prepare("SELECT filename FROM media WHERE id=?").get(pendingId) as { filename: string } | undefined;
             committed = confirmed?.filename === pendingFilename;
           } catch {
             committed = true;
@@ -629,7 +691,9 @@ export async function createApp(options: AppOptions) {
         releaseUpload();
       }
     }
-  });
+  };
+  app.post("/api/media", upload(Math.max(maxFile, maxVideoFile)), uploadAsset(false));
+  app.post("/api/wishlist", upload(maxFile), uploadAsset(true));
   const findMedia = async (id: string) => {
     const row = (await db
       .prepare("SELECT * FROM media WHERE id=?")
@@ -682,9 +746,10 @@ export async function createApp(options: AppOptions) {
     await clocks.remove(row.id);
     res.status(204).end();
   });
-  app.get("/api/files/:id", async (req, res, next) => {
-    const row = await findMedia(String(req.params.id));
-    const isThumb = req.query.thumb === "1" && row.kind === "photo";
+  const serveFile = async (
+    req: Request, res: Response, next: NextFunction,
+    row: {id:string; filename:string; mime:string}, isThumb: boolean,
+  ) => {
     res.set("Content-Type", isThumb ? "image/webp" : row.mime);
     res.set("Content-Disposition", "inline");
     if (options.objectStorage) {
@@ -709,6 +774,14 @@ export async function createApp(options: AppOptions) {
     res.sendFile(path, { cacheControl: false }, (err) => {
       if (err && !res.headersSent) next(err);
     });
+  };
+  app.get("/api/files/:id", async (req, res, next) => {
+    const row = await findMedia(String(req.params.id));
+    await serveFile(req, res, next, row, req.query.thumb === "1" && row.kind === "photo");
+  });
+  app.get("/api/wishlist/:id/photo", async (req, res, next) => {
+    const wish = await findWish(z.string().uuid().parse(req.params.id));
+    await serveFile(req, res, next, wish, req.query.thumb === "1");
   });
   app.get("/api/notes", async (_req, res) => res.json(await noteRows()));
   const findNote = async (id: string) => {

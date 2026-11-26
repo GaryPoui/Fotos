@@ -1,6 +1,6 @@
 import { zipSync, strToU8 } from "fflate";
-import type { Library, Media } from "../shared/types";
-import { mediaUrl } from "./lib";
+import type { Library, Media, Wish } from "../shared/types";
+import { mediaUrl, wishPhotoUrl } from "./lib";
 const extensions: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -14,13 +14,14 @@ const extensions: Record<string, string> = {
   "audio/ogg": "ogg",
   "audio/mp4": "m4a",
 };
-export function backupParts(media: Media[], limit = 100_000_000): Media[][] {
-  const parts: Media[][] = [[]];
+type BackupAsset = Media | Wish;
+export function backupParts<T extends BackupAsset>(media: T[], limit = 100_000_000): T[][] {
+  const parts: T[][] = [[]];
   let size = 0;
   for (const item of media) {
     const stored =
       Number((item as Media & { storedBytes?: number }).storedBytes) ||
-      item.size + (item.kind === "photo" ? 5_000_000 : 0);
+      item.size + (!("kind" in item) || item.kind === "photo" ? 5_000_000 : 0);
     if (size && size + stored > limit) {
       parts.push([]);
       size = 0;
@@ -32,7 +33,7 @@ export function backupParts(media: Media[], limit = 100_000_000): Media[][] {
 }
 export async function backupZip(
   library: Library,
-  items: Media[],
+  items: BackupAsset[],
   part: number,
   total: number,
   progress: (message: string) => void,
@@ -60,10 +61,11 @@ export async function backupZip(
       throw new Error(
         "Hay un archivo con formato desconocido. No se preparó esta parte.",
       );
-    for (const thumb of item.kind === "photo" ? [false, true] : [false]) {
+    const isWish = "owner" in item;
+    for (const thumb of isWish || item.kind === "photo" ? [false, true] : [false]) {
       signal?.throwIfAborted();
       progress("Descargando " + item.title + (thumb ? " · miniatura" : ""));
-      const response = await read(mediaUrl(item.id, thumb), {
+      const response = await read(isWish ? wishPhotoUrl(item.id, thumb) : mediaUrl(item.id, thumb), {
         cache: "no-store",
         signal,
       });
@@ -81,7 +83,7 @@ export async function backupZip(
             "” está incompleto. No se preparó esta parte.",
         );
       await add(
-        "archivos/" +
+        (isWish ? "wishlist/" : "archivos/") +
           item.id +
           "/" +
           (thumb ? "miniatura.webp" : "original." + extensions[item.mime]),
@@ -116,6 +118,7 @@ export async function backupZip(
         settings: library.settings,
         albums: library.albums || [],
         places: library.places || [],
+        wishlist: library.wishlist || [],
         notes: library.notes,
         media: library.media,
         files: manifest,
@@ -125,7 +128,7 @@ export async function backupZip(
     ),
   );
   files["LEEME.txt"] = strToU8(
-    "Nuestro rincón — copia privada\nConservá todas las partes del respaldo juntas. recuerdos.json contiene cartas, ajustes, metadatos y hashes SHA-256. Los originales y miniaturas de esta parte están en archivos/. Las cartas también se incluyen como texto legible. Este ZIP no tiene contraseña: guardalo en un lugar privado. No incluye sesiones ni contraseñas. No hay restauración automática; los archivos y textos pueden abrirse sin esta web.\n",
+    "Nuestro rincón — copia privada\nConservá todas las partes del respaldo juntas. recuerdos.json contiene cartas, ajustes, metadatos y hashes SHA-256. Los originales y miniaturas de esta parte están en archivos/ y wishlist/. Las cartas también se incluyen como texto legible. Este ZIP no tiene contraseña: guardalo en un lugar privado. No incluye sesiones ni contraseñas. No hay restauración automática; los archivos y textos pueden abrirse sin esta web.\n",
   );
   signal?.throwIfAborted();
   progress("Preparando ZIP…");

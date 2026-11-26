@@ -12,7 +12,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
     [error, setError] = useState("");
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
-  const parts = snapshot ? backupParts(snapshot.media) : [];
+  const parts = snapshot ? backupParts([...snapshot.media, ...(snapshot.wishlist ?? [])]) : [];
   const run = async () => {
     setBusy(true);
     setError("");
@@ -20,7 +20,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
     try {
       const data = snapshot || (await api<Library>("/library"));
       if (!snapshot) setSnapshot(data);
-      const groups = backupParts(data.media);
+      const groups = backupParts([...data.media, ...(data.wishlist ?? [])]);
       const zip = await backupZip(
         data,
         groups[part],
@@ -63,7 +63,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Una copia de lo nuestro" onClose={onClose} busy={busy}>
       <p>
-        Descargá fotos, videos, canciones, cartas y ajustes juntos. Los álbumes
+        Descargá fotos, videos, canciones, cartas, deseos y ajustes juntos. Los respaldos
         grandes se dividen en partes de aproximadamente 100 MB.
       </p>
       <p className="form-help">

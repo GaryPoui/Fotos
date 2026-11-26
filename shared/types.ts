@@ -31,12 +31,25 @@ export interface Settings {
   title: string;
 }
 export interface Library {
+  wishlist?: Wish[];
   places?: Place[];
   albums?: AlbumCustomization[];
   media: Media[];
   notes: Note[];
   settings: Settings;
   storage: { used: number; limit: number; maxFile: number; maxVideoFile?: number; available?: number; reserved?: number };
+}
+export type WishOwner = "ailu" | "tomy";
+export interface Wish {
+  id: string;
+  owner: WishOwner;
+  title: string;
+  link: string;
+  description: string;
+  purchased: boolean;
+  mime: string;
+  size: number;
+  createdAt: string;
 }
 export interface AlbumCustomization {
   album: string;

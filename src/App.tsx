@@ -14,6 +14,7 @@ import {
   Cloud,
   LoaderCircle,
   MapPin,
+  Gift,
 } from "lucide-react";
 import type { Library, Media, Note, Settings } from "../shared/types";
 import { api, bytes, today } from "./lib";
@@ -30,8 +31,9 @@ import { NoteDialog } from "./components/NoteDialog";
 import { Dialog } from "./components/Dialog";
 import { clearUploads, discardPendingUploads } from "./upload-queue";
 import { BackupDialog } from "./components/BackupDialog";
+import { Wishlist } from "./components/Wishlist";
 const PlacesMap = lazy(() => import("./components/PlacesMap"));
-type Page = "memories" | "music" | "words" | "map";
+type Page = "memories" | "music" | "words" | "map" | "wishlist";
 export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [library, setLibrary] = useState<Library | null>(null);
@@ -232,7 +234,9 @@ export default function App() {
               revision={uploadType || "closed"}
               onResume={setUploadType}
             />
-            {page === "map" ? (
+            {page === "wishlist" ? (
+              <Wishlist wishes={library.wishlist ?? []} maxFile={library.storage.maxFile} onChanged={changed} />
+            ) : page === "map" ? (
               <Suspense fallback={<div className="loading-screen"><LoaderCircle className="spin"/><p>Abriendo nuestro mapa…</p></div>}>
                 <PlacesMap places={library.places || []} storage={{maxFile:library.storage.maxFile,available:library.storage.available??Math.max(0,library.storage.limit-library.storage.used)}} onChanged={changed}/>
               </Suspense>
@@ -380,8 +384,9 @@ export default function App() {
             { id: "music", label: "Música", icon: Music2 },
             { id: "words", label: "Palabras", icon: Mail },
             { id: "map", label: "Mapa", icon: MapPin },
+            { id: "wishlist", label: "Wishlist", icon: Gift },
           ] as const
-        ).filter(({id}) => id !== "map" || !cloudEnabled).map(({ id, label, icon: Icon }) => (
+        ).filter(({id}) => !cloudEnabled || (id !== "map" && id !== "wishlist")).map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             aria-current={page === id ? "page" : undefined}
