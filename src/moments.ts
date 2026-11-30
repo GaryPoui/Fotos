@@ -18,8 +18,8 @@ export function onThisDay(items: Media[], today: string) {
     )
     .sort((a, b) => compareMedia(a, b));
 }
-export function albumGroups(items: Media[]) {
-  const groups = new Map<string, Media[]>();
+export function albumGroups(items: Media[], albumNames: string[] = []) {
+  const groups = new Map<string, Media[]>(albumNames.map(name => [name, []]));
   for (const item of items) {
     if (!item.album.trim()) continue;
     const group = groups.get(item.album) || [];

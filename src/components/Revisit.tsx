@@ -11,6 +11,7 @@ export function Revisit({
   items,
   today,
   album,
+  albumNames,
   onAlbum,
   onOpen,
   onDay,
@@ -20,6 +21,7 @@ export function Revisit({
   items: Media[];
   today: string;
   album: string;
+  albumNames: string[];
   onAlbum: (name: string) => void;
   onOpen: (id: string) => void;
   onDay: () => void;
@@ -27,7 +29,7 @@ export function Revisit({
   onEditAlbum: (name: string) => void;
 }) {
   const memories = onThisDay(items, today),
-    albums = albumGroups(items);
+    albums = albumGroups(items, albumNames);
   const albumStrip = useRef<HTMLDivElement>(null);
   const albumStripId = useId();
   const [canPrevious, setCanPrevious] = useState(false);
@@ -166,7 +168,7 @@ export function Revisit({
                     </small>
                   </span>
                 </button>
-                {!cloudEnabled && (
+                {!cloudEnabled && group.media.length > 0 && (
                   <button
                     className="album-edit"
                     aria-label={"Editar álbum " + title}

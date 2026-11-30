@@ -23,6 +23,7 @@ export function UploadDialog({
   maxFile,
   maxVideoFile = maxFile,
   available,
+  initialAlbum = "",
   albums,
   knownTags,
   preferences = [],
@@ -33,6 +34,7 @@ export function UploadDialog({
   maxFile: number;
   maxVideoFile?: number;
   available?: number;
+  initialAlbum?: string;
   albums: string[];
   knownTags: string[];
   preferences?: AlbumCustomization[];
@@ -47,7 +49,7 @@ export function UploadDialog({
     [error, setError] = useState("");
   const [title, setTitle] = useState(""),
     [date, setDate] = useState(today()),
-    [album, setAlbum] = useState(""),
+    [album, setAlbum] = useState(initialAlbum),
     [tags, setTags] = useState(""),
     [artist, setArtist] = useState("");
   const input = useRef<HTMLInputElement>(null);

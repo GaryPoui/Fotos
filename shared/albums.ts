@@ -1,6 +1,7 @@
 import type { AlbumCustomization, Media } from "./types.js";
 import { labelKey as albumNameKey } from "./media-labels.js";
 export { albumNameKey };
+export const anniversaryAlbum = "Aniversario";
 export function albumTitle(
   album: string,
   preferences: AlbumCustomization[] = [],
@@ -13,8 +14,14 @@ export function albumKey(name: string, preferences: AlbumCustomization[] = [], k
   return (
     preferences.find(
       (entry) => albumNameKey(entry.title) === albumNameKey(trimmed),
-    )?.album || known.find((entry) => albumNameKey(entry) === albumNameKey(trimmed)) || trimmed
+    )?.album || known.find((entry) => albumNameKey(entry) === albumNameKey(trimmed)) ||
+    (albumNameKey(trimmed) === albumNameKey(anniversaryAlbum) ? anniversaryAlbum : trimmed)
   );
+}
+export function memoryAlbumNames(items: Media[], preferences: AlbumCustomization[] = []) {
+  const names = [...new Set(items.filter(item => item.kind !== "audio").map(item => item.album).filter(Boolean))];
+  const anniversary = albumKey(anniversaryAlbum, preferences, names);
+  return [...new Set([...names, anniversary])].sort((a, b) => a.localeCompare(b, "es"));
 }
 export function albumCover(
   album: string,

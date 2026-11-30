@@ -720,16 +720,26 @@ test("same-day memories and album cards navigate real dated photos", async ({
       String(now.getDate()).padStart(2, "0"),
     ].join("-");
   const title = "Nuestro día " + info.project.name;
+  const anniversary = page.getByRole("button", { name: "Ver álbum Aniversario", exact: true });
+  await expect(anniversary).toHaveCount(1);
+  await anniversary.click();
+  await expect(page.getByRole("heading", { name: "Todavía no hay recuerdos en Aniversario" })).toBeVisible();
   await page
-    .getByRole("button", { name: "Subir recuerdos", exact: true })
+    .getByRole("button", { name: "Subir al álbum", exact: true })
     .click();
   await page
     .getByLabel("Fotos y videos", { exact: true })
     .setInputFiles({ name: "cielo.png", mimeType: "image/png", buffer: png });
   await page.getByLabel("Título", { exact: true }).fill(title);
   await page.getByLabel("Fecha del recuerdo", { exact: true }).fill(day);
-  await page.getByRole("button", { name: "Aniversarios", exact: true }).click();
+  const albumInput = page.getByRole("dialog").getByLabel("Álbum", { exact: true });
+  await expect(albumInput).toHaveValue("Aniversario");
+  await albumInput.fill("ANIVER");
+  await page.getByRole("option", { name: "Aniversario", exact: true }).click();
+  const uploaded = page.waitForResponse(response => response.url().endsWith("/api/media") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Guardar en nuestro rincón" }).click();
+  const item = await (await uploaded).json();
+  expect(item.album).toBe("Aniversario");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Volver a " + title, exact: true }),
@@ -743,16 +753,13 @@ test("same-day memories and album cards navigate real dated photos", async ({
   await page
     .getByRole("button", { name: "Quitar filtro de fecha o álbum" })
     .click();
-  await page
-    .getByRole("button", { name: "Ver álbum Aniversarios", exact: true })
-    .click();
+  await anniversary.click();
+  await expect(anniversary).toHaveAttribute("aria-pressed", "true");
   await expect(
-    page.getByRole("button", { name: "Ver álbum Aniversarios", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await expect(
-    page.getByRole("status").filter({ hasText: "Álbum: Aniversarios" }),
+    page.getByRole("status").filter({ hasText: "Álbum: Aniversario" }),
   ).toBeVisible();
   await assertFits(page);
+  await page.request.delete("/api/media/" + item.id, { headers });
 });
 
 test("logout removes private pending files and TUS references from the device", async ({

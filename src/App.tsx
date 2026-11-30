@@ -21,6 +21,7 @@ import { api, bytes, today } from "./lib";
 import { PendingUploads } from "./components/PendingUploads";
 import { StorageSummary } from "./components/StorageSummary";
 import { availableBytes } from "../shared/storage";
+import { memoryAlbumNames } from "../shared/albums";
 import { MemoryHome } from "./components/MemoryHome";
 import { Gallery } from "./components/Gallery";
 import { UploadDialog } from "./components/UploadDialog";
@@ -60,6 +61,11 @@ export default function App() {
   const [uploadType, setUploadType] = useState<"memories" | "music" | null>(
     null,
   );
+  const [uploadAlbum, setUploadAlbum] = useState("");
+  const openUpload = (type: "memories" | "music", album = "") => {
+    setUploadAlbum(album);
+    setUploadType(type);
+  };
   const [noteEdit, setNoteEdit] = useState<Note | "new" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
@@ -232,7 +238,7 @@ export default function App() {
             <StorageSummary storage={library.storage} />
             <PendingUploads
               revision={uploadType || "closed"}
-              onResume={setUploadType}
+              onResume={openUpload}
             />
             {page === "wishlist" ? (
               <Wishlist wishes={library.wishlist ?? []} maxFile={library.storage.maxFile} onChanged={changed} />
@@ -316,7 +322,7 @@ export default function App() {
               <button
                 className="button primary add-button"
                 onClick={() =>
-                  page === "words" ? setNoteEdit("new") : setUploadType(page)
+                  page === "words" ? setNoteEdit("new") : openUpload(page)
                 }
               >
                 <Plus size={18} />
@@ -335,7 +341,7 @@ export default function App() {
                 items={library.media.filter((m) => m.kind !== "audio")}
                 requestedMemory={requestedMemory}
                 calendarToday={calendarToday}
-                onUpload={() => setUploadType("memories")}
+                onUpload={(album) => openUpload("memories", album)}
                 onChanged={changed}
                 onError={setError}
               />
@@ -345,7 +351,7 @@ export default function App() {
                 tracks={tracks}
                 selectedId={selectedTrack}
                 onPlay={onPlay}
-                onUpload={() => setUploadType("music")}
+                onUpload={() => openUpload("music")}
                 onChanged={changed}
                 onError={setError}
               />
@@ -417,11 +423,10 @@ export default function App() {
           maxFile={library.storage.maxFile}
           maxVideoFile={library.storage.maxVideoFile ?? library.storage.maxFile}
           available={availableBytes(library.storage)}
+          initialAlbum={uploadAlbum}
           onClose={() => setUploadType(null)}
           onChanged={changed}
-          albums={[
-            ...new Set(library.media.map((m) => m.album).filter(Boolean)),
-          ]}
+          albums={memoryAlbumNames(library.media, library.albums)}
           knownTags={library.media.flatMap((item) => item.tags)}
         />
       )}

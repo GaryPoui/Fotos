@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import type { Media, AlbumCustomization } from "../../shared/types";
-import { albumTitle, albumKey } from "../../shared/albums";
+import { albumTitle, albumKey, memoryAlbumNames } from "../../shared/albums";
 import { canonicalTags } from "../../shared/media-labels";
 import { LabelSuggestions } from "./LabelSuggestions";
 import { AlbumDialog } from "./AlbumDialog";
@@ -37,7 +37,7 @@ export function Gallery({
   preferences?: AlbumCustomization[];
   requestedMemory?: { id: string; nonce: number };
   calendarToday: string;
-  onUpload: () => void;
+  onUpload: (album?: string) => void;
   onChanged: (m: string) => Promise<void>;
   onError: (e: string) => void;
 }) {
@@ -89,7 +89,8 @@ export function Gallery({
         ),
     [items, preferences, album, kind, favorites, query, sort, dayOnly, calendarToday],
   );
-  const albums = [...new Set(items.map((i) => i.album).filter(Boolean))].sort();
+  const albums = memoryAlbumNames(items, preferences);
+  const emptyAlbum = album && !items.some((item) => item.album === album);
   useEffect(() => {
     if (selected && !filtered.some((item) => item.id === selected))
       setSelected(null);
@@ -153,6 +154,7 @@ export function Gallery({
         items={items}
         today={calendarToday}
         album={album}
+        albumNames={albums}
         preferences={preferences}
         onEditAlbum={setEditingAlbum}
         onOpen={(id) => {
@@ -295,7 +297,15 @@ export function Gallery({
           </label>
         </div>
       )}
-      {!items.length ? (
+      {emptyAlbum ? (
+        <div className="empty-state compact">
+          <Images size={32} aria-hidden="true" />
+          <h3>Todavía no hay recuerdos en {albumTitle(album, preferences)}</h3>
+          <button className="button secondary" onClick={() => onUpload(albumTitle(album, preferences))}>
+            Subir al álbum
+          </button>
+        </div>
+      ) : !items.length ? (
         <div className="empty-state">
           <div className="empty-art" aria-hidden="true">
             <div className="mini-photo">
@@ -314,7 +324,7 @@ export function Gallery({
             <br />
             Este álbum lo escribimos de a dos.
           </p>
-          <button className="button secondary" onClick={onUpload}>
+          <button className="button secondary" onClick={() => onUpload()}>
             Guardar nuestro primer recuerdo
           </button>
           <small>Fotos y videos · privados, siempre</small>
