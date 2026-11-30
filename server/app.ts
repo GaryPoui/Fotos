@@ -31,6 +31,7 @@ import { compareMedia, validCapturedAt } from "../shared/photo-clock.js";
 import { inspectFile, thumbnail } from "./files.js";
 import type { Media, Note, Settings, AlbumCustomization, Place, PlaceCandidate, Wish } from "../shared/types.js";
 import { albumKey, albumTitle, albumNameKey } from "../shared/albums.js";
+import { canonicalTags } from "../shared/media-labels.js";
 import { placeInput, savedPlace, createPlaceResolver, PlaceLookupError, parseMapsUrl } from "./places.js";
 
 const hash = (value: string | Buffer) =>
@@ -105,8 +106,14 @@ const wishInput = z.object({
   }),
   description: z.string().trim().max(500),
 }).strict();
-type WishRow = Wish & { filename: string; storedBytes: number };
-function publicWish({ filename: _filename, storedBytes: _storedBytes, ...wish }: WishRow): Wish {
+type WishPhoto = { id: string; filename: string; storedBytes: number };
+type WishRow = Wish & {
+  filename: string;
+  storedBytes: number;
+  photoRequestId?: string;
+  retiredPhotos?: WishPhoto[];
+};
+function publicWish({ filename: _filename, storedBytes: _storedBytes, photoRequestId: _request, retiredPhotos: _retired, ...wish }: WishRow): Wish {
   return wish;
 }
 function publicMedia(row: MediaRow): Media {
@@ -207,6 +214,41 @@ export async function createApp(options: AppOptions) {
     if (!wish) throw new ApiError(404, "No encontramos este deseo.");
     return wish;
   };
+  const updateWish = async (id: string, change: (current: WishRow) => WishRow) => {
+    const key = "wish:" + id;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const row = await db.prepare("SELECT value FROM meta WHERE key=?").get(key) as { value: string } | undefined;
+      if (!row) throw new ApiError(404, "No encontramos este deseo.");
+      const next = change(JSON.parse(row.value) as WishRow);
+      const updated = await db.prepare("UPDATE meta SET value=? WHERE key=? AND value=? RETURNING value")
+        .get(JSON.stringify(next), key, row.value);
+      if (updated) return next;
+    }
+    throw new ApiError(409, "El deseo cambió mientras guardabas. Volvé a intentar.");
+  };
+  const cleanRetiredWishPhotos = async (wish: WishRow) => {
+    const retired = wish.retiredPhotos ?? [];
+    if (!retired.length) return;
+    const removed = new Set<string>();
+    for (const photo of retired) {
+      const keys = [photo.filename, photo.id + ".thumb.webp"];
+      try {
+        if (options.objectStorage) await options.objectStorage.remove(keys);
+        else for (const key of keys) {
+          const path = join(mediaDir, key);
+          if (existsSync(path)) unlinkSync(path);
+        }
+        removed.add(photo.id);
+      } catch {
+        console.error("Foto anterior de Wishlist pendiente de limpieza.");
+      }
+    }
+    if (removed.size) {
+      await updateWish(wish.id, current => ({
+        ...current, retiredPhotos: current.retiredPhotos?.filter(photo => !removed.has(photo.id)),
+      })).catch(() => console.error("Cuota de Wishlist pendiente de conciliar."));
+    }
+  };
   const used = async (exclude?: string, wishes?: WishRow[]) =>
     Number(
       (
@@ -221,7 +263,8 @@ export async function createApp(options: AppOptions) {
         }
       ).bytes,
     ) + (await journals?.reserved(exclude) ?? 0) +
-    (wishes ?? await wishRows()).reduce((sum, wish) => sum + wish.storedBytes, 0);
+    (wishes ?? await wishRows()).reduce((sum, wish) => sum + wish.storedBytes +
+      (wish.retiredPhotos ?? []).reduce((bytes, photo) => bytes + photo.storedBytes, 0), 0);
   const app = express();
   app.disable("x-powered-by");
   if (options.trustProxy) app.set("trust proxy", options.trustProxy);
@@ -400,6 +443,10 @@ export async function createApp(options: AppOptions) {
       } catch { return []; }
     });
   };
+  const getMediaLabels = async () => {
+    const rows = await db.prepare("SELECT album,tags FROM media ORDER BY createdAt ASC,id ASC").all() as {album: string; tags: string}[];
+    return { albums: rows.map(row => row.album), tags: rows.flatMap(row => JSON.parse(row.tags) as string[]) };
+  };
   const getPlaces = async ():Promise<Place[]> => {
     const rows=await db.prepare("SELECT value FROM meta WHERE key LIKE 'place:%'").all() as {value:string}[];
     const photos=new Set((await db.prepare("SELECT * FROM media").all() as unknown as MediaRow[]).filter(row=>row.kind==="photo").map(row=>row.id));
@@ -456,9 +503,11 @@ export async function createApp(options: AppOptions) {
   });
   app.patch("/api/wishlist/:id", async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
-    const { purchased } = z.object({ purchased: z.boolean() }).strict().parse(req.body);
-    const wish = { ...await findWish(id), purchased };
-    await db.prepare("UPDATE meta SET value=? WHERE key=?").run(JSON.stringify(wish), "wish:" + id);
+    const changes = z.union([
+      z.object({ purchased: z.boolean() }).strict(),
+      wishInput.omit({ owner: true }),
+    ]).parse(req.body);
+    const wish = await updateWish(id, current => ({ ...current, ...changes }));
     res.json(publicWish(wish));
   });
   app.patch("/api/albums", async (req, res) => {
@@ -499,7 +548,8 @@ export async function createApp(options: AppOptions) {
     },
   }).single("file");
   let uploadTail = Promise.resolve();
-  const uploadAsset = (forWish: boolean) => async (req: Request, res: Response) => {
+  const uploadAsset = (kind: "media" | "wish" | "wish-photo") => async (req: Request, res: Response) => {
+    const forWish = kind !== "media";
     if (!req.file) throw new ApiError(400, "Elegí un archivo.");
     const tempPath = req.file.path;
     let target = "",
@@ -525,10 +575,17 @@ export async function createApp(options: AppOptions) {
       )
         throw new ApiError(400, "Identificador de subida inválido.");
       const uploadId = suppliedId || randomUUID();
-      const existing = await db
+      const editingId = kind === "wish-photo" ? z.string().uuid().parse(req.params.id) : undefined;
+      const previousWish = editingId ? await findWish(editingId) : undefined;
+      if (previousWish?.photoRequestId === uploadId) {
+        await cleanRetiredWishPhotos(previousWish);
+        res.json(publicWish(previousWish));
+        return;
+      }
+      const existing = !editingId && await db
         .prepare("SELECT * FROM media WHERE id=?")
         .get(uploadId);
-      const existingWish = await getWish(uploadId);
+      const existingWish = !editingId && await getWish(uploadId);
       if ((forWish && existing) || (!forWish && existingWish))
         throw new ApiError(409, "Este identificador corresponde a otra subida.");
       if (existingWish) {
@@ -539,12 +596,17 @@ export async function createApp(options: AppOptions) {
         res.status(200).json(await clocks.enrich(publicMedia(existing as unknown as MediaRow)));
         return;
       }
+      const photoEdit = previousWish ? wishInput.omit({ owner: true }).extend({ expectedPhotoId: z.string().uuid() }).parse(req.body) : undefined;
+      if (previousWish && photoEdit?.expectedPhotoId !== (previousWish.photoId ?? previousWish.id))
+        throw new ApiError(409, "La foto cambió. Volvé a abrir el deseo para editarla.");
+      if (previousWish) await cleanRetiredWishPhotos(previousWish);
+      const labels = forWish ? undefined : await getMediaLabels();
       const details = forWish
-        ? { wish: wishInput.parse(req.body) }
+        ? { wish: previousWish ? undefined : wishInput.parse(req.body) }
         : { media: mediaInput.parse({
             title: req.body.title || req.file.originalname.replace(/\.[^.]+$/, "").slice(0, 150),
             date: req.body.date || today(),
-            album: albumKey(z.string().max(80).parse(req.body.album || ""), await getAlbums()),
+            album: albumKey(z.string().max(80).parse(req.body.album || ""), await getAlbums(), labels?.albums),
             tags: req.body.tags ? JSON.parse(req.body.tags) : [],
             artist: req.body.artist || "",
           }) };
@@ -564,16 +626,16 @@ export async function createApp(options: AppOptions) {
       const capturedAt = !forWish && detected.kind === "photo"
         ? await readPhotoClock(tempPath) ?? (validCapturedAt(req.body.capturedAt) ? req.body.capturedAt : null)
         : null;
-      if ((await used(uploadId)) + req.file.size > maxStorage)
+      if ((await used(forWish ? undefined : uploadId)) + req.file.size > maxStorage)
         throw new ApiError(
           413,
           "El espacio está lleno. Borrá algún archivo o ampliá el almacenamiento.",
         );
-      const id = uploadId,
+      const id = editingId ? randomUUID() : uploadId,
         filename = remote && detected.kind === "video" && req.file.size > 50_000_000
           ? videoDescriptor(id + "." + detected.ext, req.file.size)
           : id + "." + detected.ext;
-      pendingId = id;
+      pendingId = editingId ?? id;
       pendingFilename = filename;
       if (filename.includes(".parts-v1-")) {
         if (!await journals!.reserve(id, filename)) throw new ApiError(409, "Esta subida todavía se está guardando. Intentá nuevamente en unos minutos.");
@@ -614,6 +676,27 @@ export async function createApp(options: AppOptions) {
         await clocks.save(id, capturedAt);
       }
       insertAttempted = true;
+      if (editingId && photoEdit) {
+        const { expectedPhotoId, ...changes } = photoEdit;
+        const wish = await updateWish(editingId, current => {
+          const oldId = current.photoId ?? current.id;
+          if (oldId !== expectedPhotoId)
+            throw new ApiError(409, "La foto cambió. Volvé a abrir el deseo para editarla.");
+          return {
+            ...current, ...changes, photoId: id, photoRequestId: uploadId, filename,
+            mime: detected.mime, size: req.file!.size, storedBytes,
+            retiredPhotos: [...(current.retiredPhotos ?? []), {
+              id: oldId, filename: current.filename, storedBytes: current.storedBytes,
+            }],
+          };
+        });
+        committed = true;
+        target = "";
+        if (!remote) thumb = "";
+        await cleanRetiredWishPhotos(wish);
+        res.json(publicWish(wish));
+        return;
+      }
       if (details.wish) {
         const wish: WishRow = {
           ...details.wish, id, filename, mime: detected.mime, size: req.file.size,
@@ -626,6 +709,7 @@ export async function createApp(options: AppOptions) {
         res.status(201).json(publicWish(wish));
         return;
       }
+      if (!details.media) throw new Error("Metadatos de archivo ausentes.");
       const input = details.media;
       await db
         .prepare(
@@ -640,7 +724,7 @@ export async function createApp(options: AppOptions) {
           input.title,
           input.date,
           input.album,
-          JSON.stringify(input.tags),
+          JSON.stringify(canonicalTags(input.tags, labels?.tags ?? [])),
           input.artist,
           new Date().toISOString(),
           storedBytes,
@@ -692,8 +776,9 @@ export async function createApp(options: AppOptions) {
       }
     }
   };
-  app.post("/api/media", upload(Math.max(maxFile, maxVideoFile)), uploadAsset(false));
-  app.post("/api/wishlist", upload(maxFile), uploadAsset(true));
+  app.post("/api/media", upload(Math.max(maxFile, maxVideoFile)), uploadAsset("media"));
+  app.post("/api/wishlist", upload(maxFile), uploadAsset("wish"));
+  app.post("/api/wishlist/:id/photo", upload(maxFile), uploadAsset("wish-photo"));
   const findMedia = async (id: string) => {
     const row = (await db
       .prepare("SELECT * FROM media WHERE id=?")
@@ -705,6 +790,7 @@ export async function createApp(options: AppOptions) {
     const row = await findMedia(String(req.params.id));
     const current = publicMedia(row);
     const { title, date, album, tags, favorite, artist } = current;
+    const labels = req.body.album !== undefined || req.body.tags !== undefined ? await getMediaLabels() : undefined;
     const input = mediaInput.parse({
       title,
       date,
@@ -713,7 +799,7 @@ export async function createApp(options: AppOptions) {
       favorite,
       artist,
       ...req.body,
-      ...(req.body.album !== undefined ? { album: albumKey(z.string().max(80).parse(req.body.album), await getAlbums()) } : {}),
+      ...(req.body.album !== undefined ? { album: albumKey(z.string().max(80).parse(req.body.album), await getAlbums(), labels?.albums) } : {}),
     });
     await db
       .prepare(
@@ -723,7 +809,8 @@ export async function createApp(options: AppOptions) {
         input.title,
         input.date,
         input.album,
-        JSON.stringify(input.tags),
+        JSON.stringify(req.body.tags === undefined || JSON.stringify(input.tags) === JSON.stringify(tags)
+          ? tags : canonicalTags(input.tags, labels?.tags ?? [], tags)),
         Number(input.favorite),
         input.artist,
         row.id,
@@ -781,7 +868,7 @@ export async function createApp(options: AppOptions) {
   });
   app.get("/api/wishlist/:id/photo", async (req, res, next) => {
     const wish = await findWish(z.string().uuid().parse(req.params.id));
-    await serveFile(req, res, next, wish, req.query.thumb === "1");
+    await serveFile(req, res, next, { ...wish, id: wish.photoId ?? wish.id }, req.query.thumb === "1");
   });
   app.get("/api/notes", async (_req, res) => res.json(await noteRows()));
   const findNote = async (id: string) => {

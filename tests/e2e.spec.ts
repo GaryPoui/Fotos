@@ -86,9 +86,69 @@ test("wishlist separates both owners and keeps bought gifts visible after reload
   await expect.poll(() => card.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   await assertFits(page);
   await page.screenshot({ path: "test-results/wishlist-" + info.project.name + ".png" });
-  await tick.click();
-  await expect(tick).toHaveAttribute("aria-pressed", "false");
-  await expect(card).not.toHaveClass(/is-purchased/);
+  await card.getByRole("button", { name: "Editar deseo: " + title }).click();
+  const editor = page.getByRole("dialog", { name: "Editar deseo de Ailu" });
+  await expect(editor.getByAltText("Imagen actual del deseo")).toBeVisible();
+  await expect(editor.getByLabel("Nombre", { exact: true })).toHaveValue(title);
+  await editor.getByLabel("Nombre", { exact: true }).fill("Regalo actualizado " + info.project.name);
+  await editor.getByLabel("Enlace").fill("https://example.com/otro");
+  await editor.getByLabel("Cambiar imagen").setInputFiles({ name: "nuevo.png", mimeType: "image/png", buffer: png });
+  await editor.getByRole("button", { name: "Guardar deseo" }).click();
+  await expect(editor).toHaveCount(0);
+  const updated = page.getByRole("article").filter({ hasText: "Regalo actualizado " + info.project.name });
+  await expect(updated.getByRole("link", { name: "Ver enlace" })).toHaveAttribute("href", "https://example.com/otro");
+  await expect(updated.locator("img")).toHaveAttribute("src", /&v=/);
+  await expect(updated).toHaveClass(/is-purchased/);
+  const updatedTick = updated.getByRole("button", { name: "Comprado: Regalo actualizado " + info.project.name });
+  await updatedTick.click();
+  await expect(updatedTick).toHaveAttribute("aria-pressed", "false");
+  await expect(updated).not.toHaveClass(/is-purchased/);
+});
+
+test("memory suggestions complete albums and comma-separated tags without creating case variants", async ({ page }, info) => {
+  await login(page);
+  const albumName = "Paseos de ejemplo " + info.project.name;
+  const seed = await page.request.post("/api/media", { headers, multipart: {
+    title: "Orígenes", album: albumName, tags: JSON.stringify(["Cafecito", "@AiluDemo"]),
+    file: { name: "demo.png", mimeType: "image/png", buffer: png },
+  } });
+  expect(seed.status()).toBe(201);
+  const original = await seed.json();
+  let createdId: string | undefined;
+  try {
+    await page.reload();
+    await page.getByRole("button", { name: "Subir recuerdos", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Fotos y videos").setInputFiles({ name: "demo.png", mimeType: "image/png", buffer: png });
+    const album = dialog.getByLabel("Álbum", { exact: true });
+    await album.fill(albumName.slice(2).toUpperCase());
+    await expect(dialog.getByRole("option", { name: albumName })).toBeVisible();
+    await album.press("ArrowDown");
+    await album.press("Enter");
+    await expect(album).toHaveValue(albumName);
+    const tags = dialog.getByLabel("Etiquetas", { exact: true });
+    await tags.fill("Novedad, @AI");
+    await dialog.getByRole("option", { name: "@AiluDemo", exact: true }).click();
+    await expect(tags).toHaveValue("Novedad, @AiluDemo");
+    await tags.fill("cafecito, @ailudemo, CAFECITO");
+    const result = page.waitForResponse(r => r.url().endsWith("/api/media") && r.request().method() === "POST", { timeout: 15_000 });
+    await dialog.getByRole("button", { name: "Guardar en nuestro rincón" }).click();
+    const response = await result;
+    expect(response.status()).toBe(201);
+    const saved = await response.json();
+    createdId = saved.id;
+    expect(saved.album).toBe(albumName);
+    expect(saved.tags).toEqual(["Cafecito", "@AiluDemo"]);
+    await expect(dialog).toHaveCount(0);
+    const updated = await page.request.patch("/api/media/" + saved.id, { headers, data: {
+      album: albumName.toUpperCase(), tags: ["CAFECITO", "@AILUDEMO"],
+    } });
+    expect(updated.status()).toBe(200);
+    expect(await updated.json()).toMatchObject({ album: albumName, tags: ["Cafecito", "@AiluDemo"] });
+  } finally {
+    await Promise.allSettled([original.id, createdId].filter(Boolean).map(id =>
+      page.request.delete("/api/media/" + id, { headers, timeout: 5000 })));
+  }
 });
 
 test("manual days use automatic camera seconds consistently across views and recovered converted drafts",async({page},info)=>{
@@ -238,6 +298,11 @@ test("gallery: upload, edit, favorite, filter, carousel, reduced motion, delete 
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("button", { name: "Editar recuerdo" }).click();
   await page.getByLabel("Título", { exact: true }).fill(title + " editado");
+  const tags = page.getByRole("dialog").getByLabel("Etiquetas", { exact: true });
+  await tags.fill("CIE");
+  await expect(page.getByRole("option", { name: "cielo", exact: true })).toBeVisible();
+  await page.getByRole("option", { name: "cielo", exact: true }).click();
+  await expect(tags).toHaveValue("cielo");
   await page.getByRole("button", { name: "Guardar detalles" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.reload();

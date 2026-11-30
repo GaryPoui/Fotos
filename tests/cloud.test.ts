@@ -171,15 +171,36 @@ describe("Free hosting persistence", () => {
     const purchase = () => request(runtime.app).patch(`/api/wishlist/${wishId}`).set(headers);
     await purchase().send({ purchased: true }).expect(401);
     await purchase().set("Cookie", cookie).send({ purchased: true }).expect(200);
+    await purchase().set("Cookie", cookie).send({ title: "Regalo editado", link: "", description: "Nueva nota" }).expect(200)
+      .expect((res) => expect(res.body).toMatchObject({ id: wishId, purchased: true, title: "Regalo editado" }));
+    const replacement = await sharp(png).jpeg().toBuffer();
+    const revision = randomUUID();
+    const replace = (requestId: string) => request(runtime.app).post(photoUrl)
+      .set(headers).set("Cookie", cookie).set("X-Upload-Id", requestId)
+      .field("title", "Regalo editado").field("link", "").field("description", "Nueva nota")
+      .field("expectedPhotoId", wishId).attach("file", replacement, "otra.jpg");
+    uploadedParts = 0;
+    failPartAfter = 1;
+    await replace(revision).expect(500);
+    expect(files.get(wishId + ".png")).toEqual(png);
+    failPartAfter = Infinity;
+    const updated = (await replace(revision).expect(200)).body;
+    expect(updated).toMatchObject({ id: wishId, purchased: true, title: "Regalo editado", size: replacement.length });
+    expect(updated.photoId).not.toBe(wishId);
+    expect(files.has(wishId + ".png")).toBe(false);
+    expect((await replace(revision).expect(200)).body).toEqual(updated);
+    await replace(randomUUID()).expect(409);
     await runtime.close();
     runtime = await start();
     const library = (await request(runtime.app).get("/api/library").set("Cookie", cookie).expect(200)).body;
-    expect(library.wishlist).toEqual([{ ...created, purchased: true }]);
+    expect(library.wishlist).toEqual([updated]);
     expect(library.media).toEqual([]);
-    expect(library.storage.used).toBe(png.length + files.get(wishId + ".thumb.webp")!.length);
+    expect(library.storage.used).toBe(replacement.length + files.get(updated.photoId + ".thumb.webp")!.length);
+    await request(runtime.app).get(photoUrl).set("Cookie", cookie).expect(200)
+      .expect((res) => expect(res.body).toEqual(replacement));
     await purchase().set("Cookie", cookie).send({ purchased: false }).expect(200)
       .expect((res) => expect(res.body.purchased).toBe(false));
-    expect(files.get(wishId + ".png")).toEqual(png);
+    expect(files.get(updated.photoId + ".jpg")).toEqual(replacement);
   });
   it("persists camera clocks separately, keeps manual dates and historical rows, and preserves confirmed originals after a lost commit response", async()=>{
     const cookie=await login();const old=(await upload(cookie).field("title","Previous photo").field("date","2012-02-14").expect(201)).body;

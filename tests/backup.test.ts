@@ -66,18 +66,19 @@ describe("Offline backup", () => {
       writeFileSync(join(data, "media", id + ".png"), "image");
       writeFileSync(join(data, "media", id + ".thumb.webp"), "thumb");
       const wishId = "44444444-4444-4444-8444-444444444444";
+      const photoId = "55555555-5555-4555-8555-555555555555";
       db.prepare("INSERT INTO meta VALUES (?,?)").run("wish:" + wishId,
-        JSON.stringify({ id: wishId, filename: wishId + ".jpg", purchased: true }));
-      writeFileSync(join(data, "media", wishId + ".jpg"), "wish photo");
-      writeFileSync(join(data, "media", wishId + ".thumb.webp"), "wish thumbnail");
+        JSON.stringify({ id: wishId, photoId, filename: photoId + ".jpg", purchased: true }));
+      writeFileSync(join(data, "media", photoId + ".jpg"), "wish photo");
+      writeFileSync(join(data, "media", photoId + ".thumb.webp"), "wish thumbnail");
       db.close();
       const output = await backupData(data, join(root, "backups"));
       expect(existsSync(join(output, "COMPLETE"))).toBe(true);
       expect(readFileSync(join(output, "media", id + ".png"), "utf8")).toBe(
         "image",
       );
-      expect(readFileSync(join(output, "media", wishId + ".jpg"), "utf8")).toBe("wish photo");
-      expect(readFileSync(join(output, "media", wishId + ".thumb.webp"), "utf8")).toBe("wish thumbnail");
+      expect(readFileSync(join(output, "media", photoId + ".jpg"), "utf8")).toBe("wish photo");
+      expect(readFileSync(join(output, "media", photoId + ".thumb.webp"), "utf8")).toBe("wish thumbnail");
       const restored = new DatabaseSync(join(output, "rincon.sqlite"));
       try {
         expect(restored.prepare("SELECT * FROM sessions").all()).toHaveLength(

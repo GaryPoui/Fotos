@@ -42,6 +42,7 @@ export interface Library {
 export type WishOwner = "ailu" | "tomy";
 export interface Wish {
   id: string;
+  photoId?: string;
   owner: WishOwner;
   title: string;
   link: string;

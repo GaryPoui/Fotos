@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import type { Media, AlbumCustomization } from "../../shared/types";
 import { albumTitle, albumKey } from "../../shared/albums";
+import { canonicalTags } from "../../shared/media-labels";
+import { LabelSuggestions } from "./LabelSuggestions";
 import { AlbumDialog } from "./AlbumDialog";
 import { api, formatDate, mediaUrl } from "../lib";
 import { Confirm, Dialog } from "./Dialog";
@@ -390,6 +392,8 @@ export function Gallery({
       {editing && (
         <EditMedia
           item={editing}
+          albums={albums}
+          knownTags={items.flatMap((item) => item.tags)}
           preferences={preferences}
           onClose={() => setEditing(null)}
           onChanged={onChanged}
@@ -421,11 +425,15 @@ export function Gallery({
 }
 function EditMedia({
   item,
+  albums,
+  knownTags,
   preferences,
   onClose,
   onChanged,
 }: {
   item: Media;
+  albums: string[];
+  knownTags: string[];
   preferences: AlbumCustomization[];
   onClose: () => void;
   onChanged: (m: string) => Promise<void>;
@@ -446,15 +454,8 @@ function EditMedia({
             await api("/media/" + item.id, "PATCH", {
               title,
               date,
-              album: albumKey(album, preferences),
-              tags: [
-                ...new Set(
-                  tags
-                    .split(",")
-                    .map((t) => t.trim())
-                    .filter(Boolean),
-                ),
-              ],
+              album: album === albumTitle(item.album, preferences) ? item.album : albumKey(album, preferences, albums),
+              tags: tags === item.tags.join(", ") ? item.tags : canonicalTags(tags.split(","), knownTags, item.tags),
             });
             await onChanged("Detalles guardados.");
             onClose();
@@ -484,24 +485,11 @@ function EditMedia({
               onChange={(e) => setDate(e.target.value)}
             />
           </label>
-          <label>
-            Álbum
-            <input
-              maxLength={80}
-              value={album}
-              onChange={(e) => setAlbum(e.target.value)}
-            />
-          </label>
+          <LabelSuggestions label="Álbum" value={album} onChange={setAlbum}
+            options={albums.map(name => albumTitle(name, preferences))} disabled={busy} />
         </div>
-        <label>
-          Etiquetas
-          <input
-            aria-label="Etiquetas"
-            value={tags}
-            onChange={(e) => setTags(e.target.value)}
-          />
-          <small>Separadas por comas.</small>
-        </label>
+        <LabelSuggestions label="Etiquetas" multiple value={tags} onChange={setTags}
+          options={knownTags} disabled={busy} />
         {error && (
           <p role="alert" className="form-error">
             {error}

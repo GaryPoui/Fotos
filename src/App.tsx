@@ -422,6 +422,7 @@ export default function App() {
           albums={[
             ...new Set(library.media.map((m) => m.album).filter(Boolean)),
           ]}
+          knownTags={library.media.flatMap((item) => item.tags)}
         />
       )}
       {noteEdit && (

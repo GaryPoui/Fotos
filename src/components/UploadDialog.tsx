@@ -15,6 +15,8 @@ import { readCaptureMetadata } from "../../shared/photo-metadata";
 import { cloudEnabled } from "../cloud/config";
 import type { AlbumCustomization, Library } from "../../shared/types";
 import { albumTitle, albumKey } from "../../shared/albums";
+import { canonicalTags } from "../../shared/media-labels";
+import { LabelSuggestions } from "./LabelSuggestions";
 import { loadDraft, saveDraft, type UploadItem as Item } from "../upload-queue";
 export function UploadDialog({
   type,
@@ -22,6 +24,7 @@ export function UploadDialog({
   maxVideoFile = maxFile,
   available,
   albums,
+  knownTags,
   preferences = [],
   onClose,
   onChanged,
@@ -31,6 +34,7 @@ export function UploadDialog({
   maxVideoFile?: number;
   available?: number;
   albums: string[];
+  knownTags: string[];
   preferences?: AlbumCustomization[];
   onClose: () => void;
   onChanged: (message: string) => Promise<void>;
@@ -56,7 +60,7 @@ export function UploadDialog({
     items: list,
     title,
     date,
-    album: albumKey(album, preferences),
+    album: albumKey(album, preferences, albums),
     tags,
     artist,
   });
@@ -146,14 +150,7 @@ export function UploadDialog({
     setError("");
     let succeeded = 0,
       failed = 0;
-    const tagList = [
-      ...new Set(
-        tags
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      ),
-    ];
+    const tagList = canonicalTags(tags.split(","), knownTags);
     if (tagList.length > 10 || tagList.some((t) => t.length > 30)) {
       setError("Usá hasta 10 etiquetas de 30 caracteres.");
       setBusy(false);
@@ -201,7 +198,7 @@ export function UploadDialog({
                   ? title.trim()
                   : items[i].file.name.replace(/\.[^.]+$/, "").slice(0, 150),
               date,
-              album: albumKey(album, preferences),
+              album: albumKey(album, preferences, albums),
               tags: JSON.stringify(tagList),
               artist,
               capturedAt: remaining[i].capturedAt || "",
@@ -439,48 +436,12 @@ export function UploadDialog({
                   disabled={busy}
                 />
               </label>
-              <label>
-                Álbum
-                <input
-                  aria-label="Álbum"
-                  list="albums"
-                  value={album}
-                  onChange={(e) => setAlbum(e.target.value)}
-                  maxLength={80}
-                  placeholder="Por ejemplo, Viajes"
-                  disabled={busy}
-                />
-                <span className="album-suggestions">
-                  {["Viajes", "Salidas", "Aniversarios"].map((name) => (
-                    <button
-                      key={name}
-                      className="album-suggestion"
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setAlbum(albumTitle(name, preferences))}
-                    >
-                      {albumTitle(name, preferences)}
-                    </button>
-                  ))}
-                </span>
-                <datalist id="albums">
-                  {albums.map((a) => (
-                    <option key={a} value={albumTitle(a, preferences)} />
-                  ))}
-                </datalist>
-              </label>
+              <LabelSuggestions label="Álbum" value={album} onChange={setAlbum}
+                options={albums.map(name => albumTitle(name, preferences))}
+                placeholder="Por ejemplo, Viajes" disabled={busy} />
             </div>
-            <label>
-              Etiquetas
-              <input
-                aria-label="Etiquetas"
-                value={tags}
-                onChange={(e) => setTags(e.target.value)}
-                placeholder="playa, vacaciones, juntos"
-                disabled={busy}
-              />
-              <small>Separadas por comas.</small>
-            </label>
+            <LabelSuggestions label="Etiquetas" multiple value={tags} onChange={setTags}
+              options={knownTags} placeholder="playa, vacaciones, @tomy" disabled={busy} />
           </>
         ) : (
           <label>

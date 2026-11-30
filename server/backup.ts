@@ -33,8 +33,8 @@ export async function backupData(dataDir: string, backupRoot: string) {
       .all() as unknown as { id: string; filename: string; kind: string }[];
     const wishes = db.prepare("SELECT value FROM meta WHERE key LIKE 'wish:%'").all()
       .map(({ value }) => {
-        const { id, filename } = JSON.parse(String(value)) as { id: string; filename: string };
-        return { id, filename, kind: "photo" };
+        const { id, photoId, filename } = JSON.parse(String(value)) as { id: string; photoId?: string; filename: string };
+        return { id: photoId ?? id, filename, kind: "photo" };
       });
     db.prepare("VACUUM INTO ?").run(join(output, "rincon.sqlite"));
     for (const row of [...rows, ...wishes]) {

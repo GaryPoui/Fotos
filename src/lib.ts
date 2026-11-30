@@ -19,8 +19,9 @@ export const bytes = (n: number) =>
     : (n / 1024 ** 2).toFixed(1) + " MB";
 export const mediaUrl = (id: string, thumb = false) =>
   "/api/files/" + encodeURIComponent(id) + (thumb ? "?thumb=1" : "");
-export const wishPhotoUrl = (id: string, thumb = false) =>
-  "/api/wishlist/" + encodeURIComponent(id) + "/photo" + (thumb ? "?thumb=1" : "");
+export const wishPhotoUrl = (id: string, thumb = false, revision?: string) =>
+  "/api/wishlist/" + encodeURIComponent(id) + "/photo" + (thumb ? "?thumb=1" : "") +
+  (revision ? (thumb ? "&" : "?") + "v=" + encodeURIComponent(revision) : "");
 export function expired() {
   window.dispatchEvent(new Event("session-expired"));
 }
@@ -55,7 +56,7 @@ export function upload(
   file: File,
   fields: Record<string, string>,
   progress: (n: number) => void,
-  options: { id?: string; signal?: AbortSignal; target?: "wishlist" } = {},
+  options: { id?: string; signal?: AbortSignal; target?: "wishlist"; wishId?: string } = {},
 ): Promise<void> {
   if (cloudEnabled)
     return import("./cloud/client").then((module) =>
@@ -63,7 +64,7 @@ export function upload(
     );
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", options.target === "wishlist" ? "/api/wishlist" : "/api/media");
+    xhr.open("POST", options.wishId ? wishPhotoUrl(options.wishId) : options.target === "wishlist" ? "/api/wishlist" : "/api/media");
     if (options.id) xhr.setRequestHeader("X-Upload-Id", options.id);
     xhr.timeout = (file.type.startsWith("video/") || /\.(mp4|webm)$/i.test(file.name)) && file.size > 50_000_000 ? 15 * 60 * 1000 : 120000;
     const abort = () => xhr.abort();
