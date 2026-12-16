@@ -83,6 +83,27 @@ it("resolves short redirects only to allowed Maps destinations and never scrapes
   expect(loop.mock.calls.length).toBeLessThanOrEqual(5);
 });
 
+it("locates shared Maps search paths, including short links to dropped pins", async () => {
+  const pin =
+    "https://www.google.com/maps/search/-17.384972,+-66.264408?entry=tts";
+  expect(parseMapsUrl(pin).point).toMatchObject({
+    lat: -17.384972,
+    lng: -66.264408,
+  });
+  expect(
+    parseMapsUrl("https://www.google.com/maps/search/Caf%C3%A9+de+ejemplo/"),
+  ).toEqual({ query: "Café de ejemplo" });
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      new Response(null, { status: 302, headers: { Location: pin } }),
+    )
+    .mockRejectedValueOnce(new Error("Address provider unavailable"));
+  const resolve = createPlaceResolver({ fetcher });
+  await expect(resolve("https://maps.app.goo.gl/example")).resolves.toMatchObject([
+    { lat: -17.384972, lng: -66.264408 },
+  ]);
+});
+
 it("searches Photon GeoJSON explicitly with bounded cache, throttles and handles failure", async () => {
   let now = 10000;
   const fetcher = vi.fn(async () =>

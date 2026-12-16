@@ -80,7 +80,7 @@ function coordinatePair(
 ): { lat: number; lng: number } | undefined {
   const match = value
     .trim()
-    .match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    .match(/^([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)$/);
   if (!match) return;
   const lat = Number(match[1]),
     lng = Number(match[2]);
@@ -101,13 +101,19 @@ export function parseMapsUrl(value: string): {
       "Este enlace es de una ruta. Compartí el enlace de un solo lugar o marcá el punto en el mapa.",
     );
   let path: string;
+  let searchPath: string | undefined;
   try {
     path = decodeURIComponent(url.pathname);
+    // A Google Maps share link can redirect to /maps/search/<pin or text>
+    // rather than putting the location in a query parameter.
+    const segment = url.pathname.match(/^\/maps\/search\/([^/]+)/)?.[1];
+    if (segment)
+      searchPath = decodeURIComponent(segment.replace(/\+/g, " ")).trim();
   } catch {
     throw invalidLink();
   }
   const query =
-    url.searchParams.get("query") || url.searchParams.get("q") || "";
+    url.searchParams.get("query") || url.searchParams.get("q") || searchPath || "";
   const coordinates = coordinatePair(query);
   const placeName = path.match(/\/place\/([^/]+)/)?.[1]?.replace(/\+/g, " ");
   if (coordinates)
